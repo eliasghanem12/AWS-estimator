@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Terraform — never commit state (may contain secrets) or local plugins
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+crash.log
+build/
+*.zip
+
+# Engine cache
+.aws_vm_pricer_cache/
+
+# OS
+.DS_Store
+Thumbs.db

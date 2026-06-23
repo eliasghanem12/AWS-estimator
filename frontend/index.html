@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mindware · AWS VM Pricer</title>
+<script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.12/dist/amazon-cognito-identity.min.js"></script>
+<style>
+  :root{ --navy:#164C82; --mid:#195A8C; --olive:#809725; --bg:#f4f6f9; --line:#d5dce4; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:Calibri,"Segoe UI",system-ui,sans-serif; color:#1d2733; background:var(--bg); }
+  header{ background:var(--navy); color:#fff; padding:16px 28px; display:flex; align-items:center; justify-content:space-between; }
+  header .brand{ font-weight:700; letter-spacing:.5px; }
+  header .brand small{ color:#aebfd2; font-weight:400; margin-left:8px; }
+  header button{ background:transparent; border:1px solid #4d6e96; color:#cdd9e8; padding:6px 14px; border-radius:6px; cursor:pointer; }
+  .wrap{ max-width:880px; margin:40px auto; padding:0 20px; }
+  .card{ background:#fff; border:1px solid var(--line); border-radius:10px; padding:28px; box-shadow:0 1px 3px rgba(20,76,130,.06); }
+  h1{ color:var(--navy); font-size:22px; margin:0 0 4px; }
+  .sub{ color:#65727f; margin:0 0 22px; font-size:14px; }
+  label{ display:block; font-size:13px; color:var(--navy); font-weight:600; margin:14px 0 6px; }
+  input,textarea{ width:100%; padding:11px 13px; border:1px solid var(--line); border-radius:7px; font-size:15px; font-family:inherit; }
+  textarea{ resize:vertical; min-height:64px; }
+  .btn{ margin-top:18px; background:var(--navy); color:#fff; border:none; padding:12px 22px; border-radius:7px; font-size:15px; font-weight:600; cursor:pointer; }
+  .btn:hover{ background:var(--mid); }
+  .btn:disabled{ opacity:.55; cursor:default; }
+  .err{ color:#b3261e; font-size:14px; margin-top:12px; min-height:18px; }
+  .examples{ font-size:13px; color:#65727f; margin-top:10px; }
+  .examples span{ color:var(--mid); cursor:pointer; text-decoration:underline; }
+  table{ width:100%; border-collapse:collapse; margin-top:18px; font-size:14px; }
+  th{ background:var(--navy); color:#fff; text-align:left; padding:9px 11px; font-weight:600; }
+  td{ padding:8px 11px; border-bottom:1px solid #e7edf3; }
+  tr:nth-child(even) td{ background:#f3f7fb; }
+  .best{ margin-top:22px; border-left:4px solid var(--olive); background:#f7faf0; padding:16px 18px; border-radius:0 8px 8px 0; }
+  .best h3{ margin:0 0 8px; color:var(--navy); font-size:16px; }
+  .best .row{ display:flex; justify-content:space-between; max-width:380px; padding:2px 0; }
+  .best .tot{ font-weight:700; border-top:1px solid #d6e0c4; margin-top:4px; padding-top:6px; }
+  .muted{ color:#7c8893; font-size:13px; margin-top:8px; }
+  .hide{ display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">MINDWARE<small>Cloud Unit · AWS VM Pricer</small></div>
+  <button id="logout" class="hide" onclick="logout()">Sign out</button>
+</header>
+
+<div class="wrap">
+
+  <!-- LOGIN -->
+  <div id="loginCard" class="card">
+    <h1>Sign in</h1>
+    <p class="sub">Use your Mindware AWS Pricer account.</p>
+    <label for="user">Username</label>
+    <input id="user" autocomplete="username" />
+    <label for="pass">Password</label>
+    <input id="pass" type="password" autocomplete="current-password" />
+    <button class="btn" id="loginBtn" onclick="login()">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <!-- APP -->
+  <div id="appCard" class="card hide">
+    <h1>Estimate AWS cost from a requirement</h1>
+    <p class="sub">Describe what you need in plain English. Prices are AWS list prices (no Mindware discount applied).</p>
+    <label for="q">Your requirement</label>
+    <textarea id="q" placeholder="e.g. 8 VMs with 4 vCPU and 8 GB RAM in UAE, 100 GB storage"></textarea>
+    <div class="examples">Try:
+      <span onclick="fill(this)">8 VMs, 4 vCPU 8 GB RAM, UAE, 100 GB storage</span> ·
+      <span onclick="fill(this)">3 Windows servers 8 vCPU 32 GB in Ireland 200 GB</span>
+    </div>
+    <button class="btn" id="goBtn" onclick="run()">Estimate</button>
+    <div class="err" id="appErr"></div>
+    <div id="results"></div>
+  </div>
+
+</div>
+
+<script>
+// ====== FILL THESE FROM `terraform output` ======
+const CONFIG = {
+  region:     "REPLACE_REGION",        // e.g. me-central-1
+  userPoolId: "REPLACE_USER_POOL_ID",  // cognito_user_pool_id
+  clientId:   "REPLACE_CLIENT_ID",     // cognito_client_id
+  apiUrl:     "REPLACE_API_URL",       // api_endpoint  (no trailing slash)
+};
+// ===============================================
+
+const { CognitoUserPool, CognitoUser, AuthenticationDetails } = AmazonCognitoIdentity;
+const pool = new CognitoUserPool({ UserPoolId: CONFIG.userPoolId, ClientId: CONFIG.clientId });
+let idToken = null;
+
+function show(id){ document.getElementById(id).classList.remove("hide"); }
+function hide(id){ document.getElementById(id).classList.add("hide"); }
+function fill(el){ document.getElementById("q").value = el.textContent.trim(); }
+
+function login(){
+  const username = document.getElementById("user").value.trim();
+  const password = document.getElementById("pass").value;
+  const errEl = document.getElementById("loginErr");
+  errEl.textContent = "";
+  if(!username || !password){ errEl.textContent = "Enter username and password."; return; }
+
+  const user = new CognitoUser({ Username: username, Pool: pool });
+  const details = new AuthenticationDetails({ Username: username, Password: password });
+
+  user.authenticateUser(details, {
+    onSuccess: (session) => { idToken = session.getIdToken().getJwtToken(); enterApp(); },
+    onFailure: (err) => { errEl.textContent = err.message || "Sign in failed."; },
+    // Admin-created users must set a new password on first sign-in.
+    newPasswordRequired: (attrs) => {
+      const newPw = prompt("First sign-in — set a new password:");
+      if(!newPw){ errEl.textContent = "A new password is required."; return; }
+      delete attrs.email_verified; delete attrs.email_verified;
+      user.completeNewPasswordChallenge(newPw, {}, {
+        onSuccess: (session) => { idToken = session.getIdToken().getJwtToken(); enterApp(); },
+        onFailure: (e) => { errEl.textContent = e.message; },
+      });
+    },
+  });
+}
+
+function enterApp(){ hide("loginCard"); show("appCard"); show("logout"); }
+
+function logout(){
+  const u = pool.getCurrentUser(); if(u) u.signOut();
+  idToken = null;
+  document.getElementById("results").innerHTML = "";
+  hide("appCard"); hide("logout"); show("loginCard");
+}
+
+async function run(){
+  const query = document.getElementById("q").value.trim();
+  const errEl = document.getElementById("appErr");
+  const out = document.getElementById("results");
+  const btn = document.getElementById("goBtn");
+  errEl.textContent = ""; out.innerHTML = "";
+  if(!query){ errEl.textContent = "Describe what you need first."; return; }
+
+  btn.disabled = true; btn.textContent = "Pricing…";
+  try{
+    const r = await fetch(CONFIG.apiUrl + "/estimate", {
+      method: "POST",
+      headers: { "Content-Type":"application/json", "Authorization": "Bearer " + idToken },
+      body: JSON.stringify({ query }),
+    });
+    const data = await r.json();
+    if(!r.ok){ errEl.textContent = data.error || ("Error " + r.status); return; }
+    render(data);
+  }catch(e){ errEl.textContent = e.message; }
+  finally{ btn.disabled = false; btn.textContent = "Estimate"; }
+}
+
+function money(n){ return n==null ? "—" : "$" + n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}); }
+
+function render(d){
+  const out = document.getElementById("results");
+  const p = d.parsed;
+  let html = `<p class="muted">Understood: ${p.qty} × ${p.vcpu} vCPU / ${p.ram_gb} GB · ${d.os} · ${d.region} · ${d.storage_gb} GB gp3 · parsed via ${d.parse_source}</p>`;
+
+  html += `<table><thead><tr><th>#</th><th>Instance</th><th>vCPU</th><th>RAM</th><th>$/hr</th><th>On-Demand /mo</th><th>1yr RI /mo</th></tr></thead><tbody>`;
+  d.candidates.forEach((c,i)=>{
+    html += `<tr><td>${i+1}</td><td>${c.type}</td><td>${c.vcpu}</td><td>${c.mem_gb}</td><td>${money(c.on_demand_hourly)}</td><td>${money(c.on_demand_monthly)}</td><td>${money(c.ri_1yr_monthly)}</td></tr>`;
+  });
+  html += `</tbody></table>`;
+
+  if(d.best_fit){
+    const b = d.best_fit;
+    html += `<div class="best"><h3>Best fit — ${b.type} (${b.vcpu} vCPU / ${b.mem_gb} GB)</h3>
+      <div class="row"><span>Compute (On-Demand)</span><span>${money(b.compute_monthly)}/mo</span></div>
+      <div class="row"><span>Storage</span><span>${money(b.storage_monthly)}/mo</span></div>
+      <div class="row tot"><span>Total (On-Demand)</span><span>${money(b.total_on_demand_monthly)}/mo</span></div>`;
+    if(b.total_ri_1yr_monthly!=null){
+      const save = b.total_on_demand_monthly - b.total_ri_1yr_monthly;
+      const pct = Math.round(save / b.total_on_demand_monthly * 100);
+      html += `<div class="row"><span>Total (1yr RI)</span><span>${money(b.total_ri_1yr_monthly)}/mo</span></div>
+        <div class="muted">Saves ${money(save)}/mo (~${pct}%) on a 1-year Reserved commitment.</div>`;
+    }
+    html += `</div>`;
+  }
+  out.innerHTML = html;
+}
+
+// Restore an existing session on refresh.
+window.addEventListener("load", () => {
+  const u = pool.getCurrentUser();
+  if(!u) return;
+  u.getSession((err, session) => {
+    if(!err && session && session.isValid()){ idToken = session.getIdToken().getJwtToken(); enterApp(); }
+  });
+});
+</script>
+</body>
+</html>
